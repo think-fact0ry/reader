@@ -1,9 +1,25 @@
 // 문서리더 — 메인 앱 (문서함 + 뷰어 셸). 파싱은 워커 격리, 뷰어 셸은 kind만 본다(docs/5 §6 계약)
 import { docsAll, docGet, docPut, docDel, prefGet, prefSet, docId, enforceLRU, MAX_CACHE_FILE, MAX_OPEN_FILE } from './db.js';
 
-const APP_VER = 'v0.9';       // ⚠️배포마다 올린다 — 문서함 푸터·?diag가 이 값으로 "지금 최신 판인가"를 판별(유성 08-16). sw.js VER(캐시 판)와는 별개 축
+const APP_VER = 'v0.10';      // ⚠️배포마다 올린다 — 문서함 푸터·?diag가 이 값으로 "지금 최신 판인가"를 판별(유성 08-16). sw.js VER(캐시 판)와는 별개 축
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+// 한글 엔진이 그린 그림(SVG 글자열) → 코드가 될 수 있는 것과 화면을 덮을 수 있는 것(style)을 뗀 노드. 글꼴 이름처럼 파일이 정한 글이 그림 속성에 들어가므로 그대로 innerHTML에 넣지 않는다(2026-12-30).
+//   <template>에 파싱하면 그 안에서는 아무것도 실행되지 않는다. 다시 글자로 바꾸지 않고 노드째 옮긴다(글자로 되돌리면 다르게 읽힐 틈이 생긴다)
+const SVG_NS = 'http://www.w3.org/2000/svg';
+function safeSvg(svg) {
+  const t = document.createElement('template');
+  t.innerHTML = svg;
+  for (const el of [...t.content.querySelectorAll('*')]) {
+    if (el.namespaceURI !== SVG_NS || /^(?:script|style|foreignobject|animate\w*|set|handler|listener)$/i.test(el.localName)) { el.remove(); continue; }
+    for (const a of [...el.attributes]) {
+      const n = a.localName.toLowerCase();
+      if (/^on|^style$/.test(n) || (n === 'href' && !(el.localName === 'image' ? /^\s*(?:#|data:image\/)/i : /^\s*#/).test(a.value))) el.removeAttributeNode(a);
+    }
+  }
+  return t.content;
+}
 
 // ───────────────────── 상태
 let cur = null;               // { doc, kind, worker, blob, cleanup() }
@@ -288,7 +304,7 @@ async function viewHwp(doc, blob) {
     for (const en of ents) {
       const i = +en.target.dataset.i;
       if (en.isIntersecting) {
-        if (!en.target.dataset.done) { en.target.dataset.done = 1; getPage(i).then(svg => { en.target.innerHTML = svg; }); }
+        if (!en.target.dataset.done) { en.target.dataset.done = 1; getPage(i).then(svg => { en.target.replaceChildren(safeSvg(svg)); }); }
         if (en.intersectionRatio > 0.4) { const el = $('pgInd'); if (el) el.textContent = `${i + 1} / ${pages}쪽`; }
       }
     }
@@ -389,7 +405,7 @@ async function viewSheet(doc, blob) {
         const mg = span.get(key);
         const cls = [(r < fr ? 'stik-t' : ''), (c < fc ? 'stik-l' : ''), (r < fr ? 'hd' : ''),
           (edits.has(`${sh.name}|${r + 1}|${c + 1}`) ? 'edited' : '')].filter(Boolean).join(' ');
-        html += `<td data-r="${r + 1}" data-c="${c + 1}"${cls ? ` class="${cls}"` : ''}${st ? ` style="${st}"` : ''}${mg ? ` rowspan="${mg.rs}" colspan="${mg.cs}"` : ''}>${esc(text)}</td>`;
+        html += `<td data-r="${r + 1}" data-c="${c + 1}"${cls ? ` class="${cls}"` : ''}${st ? ` style="${esc(st)}"` : ''}${mg ? ` rowspan="${mg.rs}" colspan="${mg.cs}"` : ''}>${esc(text)}</td>`;
       }
       html += '</tr>';
     }
@@ -568,7 +584,9 @@ async function viewPdf(doc, blob) {
 
 // ───────────────────── 이미지·HTML 표·텍스트
 async function viewImage(doc, blob) {
-  const url = URL.createObjectURL(blob);
+  // 종류는 보낸 쪽이 적은 것 말고 앞 글자로 정한다 — 겉은 GIF, 속은 HTML인 파일을 「새 탭에서 이미지 열기」 하면 그 주소가 코드로 도는 화면이 된다(2026-12-30)
+  const h = new Uint8Array(await blob.slice(0, 2).arrayBuffer());
+  const url = URL.createObjectURL(blob.slice(0, blob.size, h[0] === 0xff ? 'image/jpeg' : h[0] === 0x89 ? 'image/png' : h[0] === 0x47 ? 'image/gif' : 'image/webp'));
   const vb = $('vBody'); vb.className = 'vbody';
   vb.innerHTML = `<div class="imgwrap"><img src="${url}" alt=""></div>`;
   $('vFoot').innerHTML = `<span class="hint">두 손가락으로 확대</span>`;

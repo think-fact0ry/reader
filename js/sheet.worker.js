@@ -12,8 +12,9 @@ const EXTRA_ROWS = 50, EXTRA_COLS = 3; // 값 아래·오른쪽에 열어 두는
 const isCFB = (u8) => u8[0] === 0xd0 && u8[1] === 0xcf && u8[2] === 0x11 && u8[3] === 0xe0;
 const isZIP = (u8) => u8[0] === 0x50 && u8[1] === 0x4b;
 
+// 색 값은 파일이 준 글이다 — 16진수 6자리나 8자리가 아니면 버린다(화면의 style 속성에 들어가므로, 조작한 파일이 태그를 끼워 넣지 못하게. 2026-12-30)
 function argbToCss(argb) {
-  if (!argb || argb.length < 6) return '';
+  if (typeof argb !== 'string' || !/^(?:[0-9a-f]{6}|[0-9a-f]{8})$/i.test(argb)) return '';
   const hex = argb.length === 8 ? argb.slice(2) : argb;
   return '#' + hex.toLowerCase();
 }
